@@ -164,14 +164,38 @@ class CheckTests(ConfigTestCase):
         self.assertEqual(reasons["4"], "outside time window")
         self.assertEqual(reasons["5"], "Sold Out, fewer than 2 seats for sure")
 
-    def test_unexpected_data_never_alerts(self):
+    def test_unexpected_data_still_alerts_and_says_so(self):
+        # Missing an opening is worse than a false alarm: unreadable data alerts, labelled.
         self.set_window("2:00 PM", "7:00 PM")
         weird = show("1", "04:00 PM", "1600", None, [])
         no_time = show("2", None, None, "3")
         r = self.run_check([weird, no_time])
-        self.assertEqual(r["shows"], [])
-        self.assertEqual({s["id"]: s["skip_reason"] for s in r["skipped"]},
-                         {"1": "seat status unknown", "2": "show time unreadable"})
+        self.assertEqual(r["skipped"], [])
+        self.assertEqual({s["id"]: s["seats"] for s in r["shows"]},
+                         {"1": "seat status unknown", "2": "Available, show time unreadable"})
+
+    def test_almost_full_alerts_when_enabled(self):
+        bw.CFG["ALERT_ALMOST_FULL"] = "true"
+        r = self.run_check([show("1", "04:00 PM", "1600", "1"), show("2", "05:00 PM", "1700", "0")])
+        self.assertEqual([s["id"] for s in r["shows"]], ["1"])
+        self.assertEqual(r["shows"][0]["seats"], "Almost Full")
+
+    def test_seat_check_off_alerts_even_sold_out(self):
+        bw.CFG["SEAT_CHECK"] = "false"
+        r = self.run_check([show("1", "04:00 PM", "1600", "0")])
+        self.assertEqual([s["id"] for s in r["shows"]], ["1"])
+
+    def test_real_page_sample_dec_2026(self):
+        # Statuses as read from a live ALLU Kokapet page and matched to the site's own labels
+        # (tooltip: Sold Out / Almost Full / Filling Fast / Available).
+        shows = [show("a", "07:45 PM", "1945", "2", ["0", "2"]),      # Platinum Sold Out, Gold Filling Fast
+                 show("b", "08:05 PM", "2005", "1", ["0", "0", "0", "1"]),  # 3x Sold Out + Almost Full
+                 show("c", "11:25 PM", "2325", "3", ["0", "1", "3", "3"]),  # mixed, has Available
+                 show("d", "10:55 PM", "2255", "3", ["2", "3"])]
+        r = self.run_check(shows)
+        self.assertEqual({s["id"]: s["seats"] for s in r["shows"]},
+                         {"a": "Filling Fast", "c": "Available", "d": "Available"})
+        self.assertEqual([s["id"] for s in r["skipped"]], ["b"])
 
     def test_missing_time_is_fine_without_a_window(self):
         r = self.run_check([show("2", None, None, "3")])
@@ -255,12 +279,12 @@ class WatchTests(ConfigTestCase):
         alarm.assert_called_once()
         tg.assert_called_once()
 
-    def test_unreadable_status_warns_once_without_alarm(self):
+    def test_unreadable_status_alarms_and_notes_once(self):
         tg, alarm = self.run_round([show("1", "04:00 PM", "1600", None, [])])
-        alarm.assert_not_called()
-        tg.assert_called_once()
-        self.assertIn("could not be checked", tg.call_args[0][0])
+        alarm.assert_called_once()
+        self.assertTrue(any("could not be fully checked" in c[0][0] for c in tg.call_args_list))
         tg, alarm = self.run_round([show("1", "04:00 PM", "1600", None, [])])
+        alarm.assert_not_called()  # same show, already alerted
         tg.assert_not_called()
 
     def test_date_open_message_still_sent_when_movie_not_listed(self):

@@ -3,8 +3,8 @@
 BMS Show Alert: get alerted the moment a BookMyShow show opens for booking.
 
 Watches one or more cinema pages for one or more dates and alerts you when your
-movie (optionally in a specific language and format) has shows listed with at least
-2 seats free, optionally only for shows starting within a time window you choose.
+movie (optionally in a specific language and format) has bookable shows listed
+(Available / Filling Fast, optionally Almost Full), optionally only within a time window.
 
 Alerts: a loud alarm on your Android phone (Termux) or a spoken alert on macOS,
 plus an optional Telegram message.
@@ -34,7 +34,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 MIN_INTERVAL = 60  # be polite to BookMyShow: never check more often than this
 
@@ -46,6 +46,8 @@ DEFAULTS = {
     "FORMAT": "",
     "SHOW_TIME_FROM": "",
     "SHOW_TIME_TO": "",
+    "SEAT_CHECK": "true",
+    "ALERT_ALMOST_FULL": "false",
     "CHECK_EVERY_SECONDS": "150",
     "JITTER_SECONDS": "20",
     "FETCH_MODE": "chromium",
@@ -68,8 +70,7 @@ IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 
 # BookMyShow's "AvailStatus" codes, as its seat-selection screen labels them.
 SEAT_STATUS = {"0": "Sold Out", "1": "Almost Full", "2": "Filling Fast", "3": "Available"}
-# Only these are sure to have at least 2 seats left. "Almost Full" can mean a single seat.
-BOOKABLE_STATUSES = {"2", "3"}
+# Verified on a live page (Dec 2026): 0 Sold Out, 1 Almost Full, 2 Filling Fast, 3 Available.
 
 
 # --------------------------------------------------------------------------- config
@@ -367,19 +368,34 @@ def seat_status(show):
     return max(known) if known else None
 
 
+def bookable_statuses():
+    ok = {"2", "3"}
+    if CFG["ALERT_ALMOST_FULL"].lower() == "true":
+        ok.add("1")
+    return ok
+
+
 def skip_reason(show, window):
-    """Why a matching show must not alert, or None if it should. Anything uncertain is skipped."""
+    """Why a matching show must not alert, or None if it should.
+    If the time or seat status can't be read, it still alerts (missing an opening is worse than
+    a false alarm), and the alert says what couldn't be checked."""
     mins = show_minutes(show)
-    if window is not None and mins is None:
-        return "show time unreadable"
-    if not in_window(mins, window):
+    if window is not None and mins is not None and not in_window(mins, window):
         return "outside time window"
+    if CFG["SEAT_CHECK"].lower() != "true":
+        return None
     status = seat_status(show)
-    if status is None:
-        return "seat status unknown"
-    if status not in BOOKABLE_STATUSES:
+    if status is not None and status not in bookable_statuses():
         return f"{SEAT_STATUS[status]}, fewer than 2 seats for sure"
     return None
+
+
+def seats_label(show):
+    status = seat_status(show)
+    label = SEAT_STATUS[status] if status is not None else "seat status unknown"
+    if show_minutes(show) is None and time_window() is not None:
+        label += ", show time unreadable"
+    return label
 
 
 def check(cinema, date):
@@ -395,7 +411,7 @@ def check(cinema, date):
                     if reason:
                         skipped.append({**show, "skip_reason": reason})
                     else:
-                        shows.append({**show, "seats": SEAT_STATUS[seat_status(show)]})
+                        shows.append({**show, "seats": seats_label(show)})
             elif norm(CFG["MOVIE"]) in norm(l["movie"]):
                 others.add(f"{l['language']} {l['format']}")
     return {**info, "shows": shows, "skipped": skipped, "other_formats": sorted(others)}
@@ -559,14 +575,11 @@ def watch(cinemas, dates):
                 key = f"{c['code']}:{d}"
                 log(f"{c['slug']} {d}: open={r['is_open']} matching_shows={len(r['shows'])}"
                     + "".join(f" | skipped {s['time']}: {s['skip_reason']}" for s in r["skipped"]))
-                unreadable = [s for s in r["skipped"] if s["skip_reason"] in ("seat status unknown",
-                                                                              "show time unreadable")]
+                unreadable = [s for s in r["shows"] if "unknown" in s["seats"] or "unreadable" in s["seats"]]
                 if unreadable and key not in st.setdefault("format_warned", []):
-                    notify(f"<b>BMS Show Alert problem:</b> {len(unreadable)} show(s) of {esc(target_label())} "
-                           f"on {pretty_date(d)} at {esc(r['venue'])} could not be checked "
-                           f"({esc(unreadable[0]['skip_reason'])}), so no alert was sent for them. "
-                           "BookMyShow may have changed its page; the script may need an update.\n\n"
-                           f'<a href="{page_url(c, d)}">Open BookMyShow</a>')
+                    notify(f"<b>BMS Show Alert note:</b> {len(unreadable)} show(s) on {pretty_date(d)} at "
+                           f"{esc(r['venue'])} could not be fully checked ({esc(unreadable[0]['seats'])}), "
+                           "so you were alerted anyway. BookMyShow may have changed its page.")
                     st["format_warned"].append(key)
                 if r["shows"]:
                     seen = set(st["alerted"])

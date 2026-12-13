@@ -39,8 +39,10 @@ format.
 
 - If the date **isn't open yet**, BookMyShow quietly shows today's page instead, so the script
   knows to keep waiting.
-- When the date **opens** and your show is listed with **at least 2 seats free**, the alarm goes
-  off right away. Shows marked "Sold Out" or "Almost Full" (which can mean just 1 seat) are skipped.
+- When the date **opens** and your show is listed with seats **Available** or **Filling Fast**, the
+  alarm goes off right away. Shows marked "Sold Out" are skipped, and so are "Almost Full" ones
+  unless you turn them on (`ALERT_ALMOST_FULL=true`). If the seat status can't be read, you're
+  still alerted, so you never miss an opening.
 - Optionally, only shows starting within a **time window** you choose (say 2 PM to 7 PM) count.
 - If more shows are added later, it alerts you again for the new ones.
 - It stops by itself after your dates have passed.
@@ -289,6 +291,8 @@ message so you know the watcher is alive.
 | `FORMAT` | Format(s), exactly as `--list` shows; empty = any | `DOLBY CINEMA 3D` |
 | `SHOW_TIME_FROM` | Only alert for shows starting at or after this time (India time, `14:00` or `2:00 PM`); empty = no limit | `2:00 PM` |
 | `SHOW_TIME_TO` | Only alert for shows starting at or before this time; empty = no limit. Before `SHOW_TIME_FROM` = window past midnight | `7:00 PM` |
+| `SEAT_CHECK` | Skip "Sold Out" shows (`true`), or alert for every listed show (`false`) | `true` |
+| `ALERT_ALMOST_FULL` | Also alert for "Almost Full" shows (can mean very few seats) | `false` |
 | `CHECK_EVERY_SECONDS` | Seconds between checks (minimum 60) | `150` |
 | `JITTER_SECONDS` | Random +/- added to each wait | `20` |
 | `PHONE_ALARM` | Loud alarm on the phone / spoken alert on a Mac | `true` |
